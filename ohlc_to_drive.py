@@ -358,7 +358,7 @@ for idx, rows in opt_df.iterrows():
     
     ret = api.get_time_price_series(exchange=rows['Exchange'], token=str(rows['Token']), starttime=st, endtime=et, interval=1)
     
-    if ret and len(ret) == 375:
+    if ret and len(ret) >= 375:
         tempdf = pd.DataFrame.from_dict(ret)
 
         tempdf['Ticker'] = rows['TradingSymbol']
@@ -399,7 +399,7 @@ for idx, rows in fut_df.iterrows():
     ret = api.get_time_price_series(exchange=rows['Exchange'], token=str(rows['Token']), starttime=st, endtime=et, interval=1)
     tempdf = pd.DataFrame.from_dict(ret)
 
-    if ret and len(ret) == 375:
+    if ret and len(ret) >= 375:
         tempdf = pd.DataFrame.from_dict(ret)
 
         tempdf['Ticker'] = rows['Ticker']
