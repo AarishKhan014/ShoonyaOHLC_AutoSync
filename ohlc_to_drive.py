@@ -42,156 +42,390 @@ sys.stdout.flush()
 print("Updating IP on Shoonya Account...")
 sys.stdout.flush()
 
-def ip_updater(max_retries=5):
-    old_ip = ""
-    attempt = 1
+def ip_updater(max_retries=1):
+    current_ip = requests.get("https://api.ipify.org").text.strip()
+    print(f"Current Public IP: {current_ip}")
+    sys.stdout.flush()
 
-    while attempt <= max_retries:
-        print(f"\n🔄 Attempt {attempt}/{max_retries} starting...", flush=True)
+    for attempt in range(1, max_retries + 1):
+        print(f"IP update attempt {attempt}/{max_retries}...")
+        sys.stdout.flush()
+        try:
+            with sync_playwright() as p:
+                # Use headless=False as requested by user
+                browser = p.chromium.launch(headless=False)
+                # Important: Create context and grant clipboard permissions
+                context = browser.new_context(
+                    permissions=["clipboard-read", "clipboard-write"]
+                )
+                
+                # Extra safe: Grant permission specifically for Shoonya domain
+                context.grant_permissions(
+                    ["clipboard-read", "clipboard-write"],
+                    origin=LOGIN_LINK_FOR_IP_UPDATE
+                )
 
-        with sync_playwright() as p:
-            # Launch browser
-            browser = p.chromium.launch(headless=True)
-            
-            # Create context with clipboard permissions
-            context = browser.new_context(
-                permissions=["clipboard-read", "clipboard-write"]
-            )
-            
-            # Grant permission for Shoonya
-            context.grant_permissions(
-                ["clipboard-read", "clipboard-write"],
-                origin=LOGIN_LINK_FOR_IP_UPDATE
-            )
+                page = context.new_page()
+                page.on("console", lambda msg: print(f"BROWSER_CONSOLE: {msg.text}"))
 
-            page = context.new_page()
+                def dismiss_popups():
+                    loop_count = 0
+                    while loop_count < 5:
+                        clicked_any = False
+                        
+                        # 1. Dismiss iframe popups
+                        for frame in page.frames:
+                            url_lower = frame.url.lower()
+                            if any(keyword in url_lower for keyword in ["risk", "noren", "disclosure", "popup", "dialog"]):
+                                print(f"Iframe popup detected. Closing...")
+                                clicked = frame.evaluate("""() => {
+                                    const selectors = ['button', 'a', 'input[type="button"]', 'input[type="submit"]'];
+                                    for (const sel of selectors) {
+                                        const elements = Array.from(document.querySelectorAll(sel));
+                                        for (const el of elements) {
+                                            const txt = (el.innerText || el.value || '').trim();
+                                            if (/^(accept|agree|proceed|submit|ok|close|cancel|skip|later|remind)$/i.test(txt)) {
+                                                el.click();
+                                                return `Clicked button/input: "${txt}"`;
+                                            }
+                                        }
+                                    }
+                                    const divsAndSpans = Array.from(document.querySelectorAll('div, span'));
+                                    for (const el of divsAndSpans) {
+                                        const txt = (el.innerText || el.value || '').trim();
+                                        if (/^(accept|agree|proceed|submit|ok|close|cancel|skip|later|remind)$/i.test(txt)) {
+                                            el.click();
+                                            return `Clicked div/span: "${txt}"`;
+                                        }
+                                    }
+                                    for (const sel of selectors) {
+                                        const elements = Array.from(document.querySelectorAll(sel));
+                                        for (const el of elements) {
+                                            const txt = (el.innerText || el.value || '').trim();
+                                            if (/accept|agree|proceed|submit|ok|close|cancel|skip|later|remind/i.test(txt)) {
+                                                el.click();
+                                                return `Clicked fallback button/input: "${txt}"`;
+                                            }
+                                        }
+                                    }
+                                    return null;
+                                }""")
+                                if clicked:
+                                    print(f"Action in iframe: {clicked}")
+                                    page.wait_for_timeout(3000)
+                                    clicked_any = True
 
-            try:
-                print("Navigating to login page...", flush=True)
-                page.goto(LOGIN_LINK_FOR_IP_UPDATE, wait_until="domcontentloaded", timeout=30000)
-                page.wait_for_timeout(8000)
+                        # 2. Dismiss semantics popups in Flutter main view
+                        clicked_semantics = page.evaluate(r"""() => {
+                            const shadow = document.querySelector('flt-glass-pane').shadowRoot;
+                            if (!shadow) return false;
+                            const elements = Array.from(shadow.querySelectorAll('flt-semantics'));
+                            console.log("DEBUG POPUPS - Found elements: " + elements.length);
+                            for (const el of elements) {
+                                const label = el.getAttribute('aria-label') || '';
+                                const role = el.getAttribute('role') || '';
+                                if (label) {
+                                    console.log("DEBUG POPUPS - Label: '" + label.replace(/\n/g, ' ') + "' | Role: '" + role + "'");
+                                }
+                            }
+                            // 1. Try Close/Cancel/Skip/Later buttons first (role="button")
+                            for (const btn of elements) {
+                                const label = btn.getAttribute('aria-label') || '';
+                                const role = btn.getAttribute('role') || '';
+                                if (role === 'button' && /cancel|close|skip|later|remind/i.test(label)) {
+                                    console.log("DEBUG POPUPS - Clicking cancel/close button: '" + label.replace(/\n/g, ' ') + "'");
+                                    btn.click();
+                                    return true;
+                                }
+                            }
+                            // 2. Try OK/Accept/Proceed/Submit buttons (role="button")
+                            for (const btn of elements) {
+                                const label = btn.getAttribute('aria-label') || '';
+                                const role = btn.getAttribute('role') || '';
+                                if (role === 'button' && /accept|agree|proceed|submit|ok/i.test(label)) {
+                                    console.log("DEBUG POPUPS - Clicking proceed/ok button: '" + label.replace(/\n/g, ' ') + "'");
+                                    btn.click();
+                                    return true;
+                                }
+                            }
+                            // 3. Fallback to any element matching close/cancel keywords (but not checkbox)
+                            for (const btn of elements) {
+                                const label = btn.getAttribute('aria-label') || '';
+                                const role = btn.getAttribute('role') || '';
+                                if (role !== 'checkbox' && /cancel|close|skip|later|remind|don't ask|dont ask/i.test(label)) {
+                                    console.log("DEBUG POPUPS - Clicking fallback close element: '" + label.replace(/\n/g, ' ') + "'");
+                                    btn.click();
+                                    return true;
+                                }
+                            }
+                            // 4. Fallback to any element matching proceed/ok keywords (but not checkbox)
+                            for (const btn of elements) {
+                                const label = btn.getAttribute('aria-label') || '';
+                                const role = btn.getAttribute('role') || '';
+                                if (role !== 'checkbox' && /accept|agree|proceed|submit|ok/i.test(label)) {
+                                    console.log("DEBUG POPUPS - Clicking fallback proceed element: '" + label.replace(/\n/g, ' ') + "'");
+                                    btn.click();
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }""")
+                        
+                        if clicked_semantics:
+                            page.wait_for_timeout(3000)
+                            clicked_any = True
+                            
+                        if not clicked_any:
+                            break
+                        loop_count += 1
 
-                # Login
-                print("Entering credentials...", flush=True)
+                print("Navigating to login page...")
+                page.goto(LOGIN_LINK_FOR_IP_UPDATE)
+                page.wait_for_timeout(20000)
+
+                # Login form
+                print("Entering credentials...")
                 page.keyboard.type(USER)
                 page.keyboard.press("Tab")
                 page.keyboard.type(PWD)
                 page.keyboard.press("Tab")
 
                 totp = pyotp.TOTP(QR_SECRET_OTP).now()
-                print(f"Generated TOTP: {totp}", flush=True)
+                print(f"Generated TOTP: {totp}")
                 page.keyboard.type(totp)
                 page.keyboard.press("Tab")
                 page.keyboard.press("Enter")
 
-                page.wait_for_timeout(15000)
+                page.wait_for_timeout(15000)  # Increased wait for login
+                # Enable Flutter Web Accessibility
+                print("Enabling accessibility mode...")
+                page.evaluate("""() => {
+                    const glassPane = document.querySelector('flt-glass-pane');
+                    if (glassPane && glassPane.shadowRoot) {
+                        const btn = glassPane.shadowRoot.querySelector('flt-semantics-placeholder[aria-label="Enable accessibility"]');
+                        if (btn) btn.click();
+                    }
+                }""")
+                page.wait_for_timeout(3000)
 
-                # Handle Accept button
-                for frame in page.frames:
-                    if frame.locator('button:has-text("Accept")').count() > 0:
-                        frame.locator('button:has-text("Accept")').first.click()
-                        print("Clicked Accept button", flush=True)
-                        break
+                # STEP 3: Handle dynamic popups (Risk Disclosure iframe or canvas modals) before waiting for profile button
+                print("Checking for popups...")
+                page.wait_for_timeout(10000)  # Wait for popups/dashboard to load
+                dismiss_popups()
 
-                page.wait_for_timeout(6000)
-
-                for _ in range(2):
-                    page.keyboard.press("Tab")
-                page.keyboard.press("Enter")   # Cancel BSTAR PopUp
-        
-                page.wait_for_timeout(2000)
-                page.reload()
-                page.wait_for_timeout(15000)
-
-                # Navigate to API Settings
-                print("Navigating to Profile → API Settings...", flush=True)
-                for _ in range(4):
-                    page.keyboard.press("Tab")
-                page.keyboard.press("Enter")   # Cancel auth if any
-                page.wait_for_timeout(4000)
-
-                for _ in range(10):
-                    page.keyboard.press("Tab")
-                page.keyboard.press("Enter")   # Go to Profile
-                page.wait_for_timeout(4000)
-
-                for _ in range(22):
-                    page.keyboard.press("Tab")
-                page.keyboard.press("Enter")   # Go to API Settings
-                page.wait_for_timeout(8000)    # Important wait
-
-                # ================== Read Old IP ==================
-                print("Reading previously whitelisted (Old) IP...", flush=True)
-                
-                for _ in range(4):
-                    page.keyboard.press("Tab")
-
-                page.wait_for_timeout(2000)
-
-                page.keyboard.press("Control+A")
-                page.wait_for_timeout(1000)
-                page.keyboard.press("Control+C")
-                page.wait_for_timeout(1500)
-
-                # Read from clipboard
-                old_ip = page.evaluate("() => navigator.clipboard.readText()").strip()
-
-                if not old_ip:
-                    print(f"⚠️ Old IP is empty on attempt {attempt}", flush=True)
-                    old_ip = ""
-                else:
-                    print(f"✅ Old IP found: {old_ip}", flush=True)
-
-                    # ================== Update New IP ==================
-                    print(f"Updating IP from '{old_ip}' → '{current_ip}'", flush=True)
-                    page.keyboard.press("Control+A")
-                    page.keyboard.type(current_ip)
-                    page.wait_for_timeout(2000)
-
-                    for _ in range(3):
-                        page.keyboard.press("Tab")
-                    page.keyboard.press("Enter")   # Save
-
-                    page.wait_for_timeout(5000)
-                    print("✅ IP Updated Successfully!", flush=True)
-                    break   # Success - no more retries
-
-            except Exception as e:
-                print(f"❌ Error on attempt {attempt}: {e}", flush=True)
-                old_ip = ""
-
-            finally:
-                # Clean up browser
+                # Wait for dashboard to load (wait for profile menu button matching user ID to appear)
+                print("Waiting for dashboard to load (profile button)...")
                 try:
-                    context.close()
+                    page.wait_for_function(f"""() => {{
+                        const pane = document.querySelector('flt-glass-pane');
+                        if (pane && pane.shadowRoot) {{
+                            return Array.from(pane.shadowRoot.querySelectorAll('flt-semantics'))
+                                .some(el => {{
+                                    const label = el.getAttribute('aria-label') || '';
+                                    return label.includes('{USER}') || /profile/i.test(label);
+                                }});
+                        }}
+                        return false;
+                    }}""", timeout=25000)
+                except Exception:
+                    # Check if there is an error message (like wrong password or wrong OTP)
+                    err_msg = page.evaluate("""() => {
+                        const shadow = document.querySelector('flt-glass-pane').shadowRoot;
+                        const el = Array.from(shadow.querySelectorAll('flt-semantics'))
+                            .find(e => /blocked|invalid|wrong/i.test(e.getAttribute('aria-label') || ''));
+                        return el ? el.getAttribute('aria-label') : null;
+                    }""")
+                    if err_msg:
+                        raise Exception(f"Login failed: {err_msg}")
+                    raise Exception("Dashboard profile button did not appear (timeout)")
+
+                # STEP 4: Navigate to Profile Settings (Click FA77222)
+                print("Opening Profile menu (FA77222)...")
+                profile_coords = page.evaluate(fr"""() => {{
+                    const shadow = document.querySelector('flt-glass-pane').shadowRoot;
+                    const elements = Array.from(shadow.querySelectorAll('flt-semantics'));
+                    console.log("DEBUG PROFILE SELECTOR - Found elements count: " + elements.length);
+                    for (const el of elements) {{
+                        const label = el.getAttribute('aria-label') || '';
+                        if (label.includes('{USER}')) {{
+                            console.log("DEBUG PROFILE SELECTOR - Matched USER: '" + label + "' | Length: " + label.length + " | Includes Nifty: " + label.includes('Nifty'));
+                        }}
+                    }}
+                    const btn = elements.find(el => {{
+                        const label = el.getAttribute('aria-label') || '';
+                        return label.includes('{USER}') && !label.includes('Nifty') && label.length < 50;
+                    }});
+                    if (btn) {{
+                        const rect = btn.getBoundingClientRect();
+                        return {{
+                            x: rect.left + rect.width / 2,
+                            y: rect.top + rect.height / 2
+                        }};
+                    }}
+                    return null;
+                }}""")
+                
+                if not profile_coords:
+                    raise Exception("Profile menu button FA77222 not found on dashboard")
+                
+                print(f"Profile button coordinates: {profile_coords}")
+                page.mouse.click(profile_coords['x'], profile_coords['y'])
+                page.wait_for_timeout(2000)
+
+                # Dismiss any secondary popup (like Proceed/Cancel) that appears after opening the profile menu
+                print("Checking for popups after opening profile menu...")
+                dismiss_popups()
+
+                # STEP 5: Click API KEY button
+                print("Clicking API KEY...")
+                api_key_coords = page.evaluate(r"""() => {
+                    const shadow = document.querySelector('flt-glass-pane').shadowRoot;
+                    const btn = Array.from(shadow.querySelectorAll('flt-semantics'))
+                        .find(el => {
+                            const label = (el.getAttribute('aria-label') || '').toLowerCase();
+                            return label.includes('api') && label.includes('key') && label.length < 30;
+                        });
+                    if (btn) {
+                        const rect = btn.getBoundingClientRect();
+                        return {
+                            x: rect.left + rect.width / 2,
+                            y: rect.top + rect.height / 2
+                        };
+                    }
+                    return null;
+                }""")
+                
+                if not api_key_coords:
+                    raise Exception("API KEY button not found in semantics tree")
+                
+                print(f"API KEY button coordinates: {api_key_coords}")
+                page.mouse.click(api_key_coords['x'], api_key_coords['y'])
+                page.wait_for_timeout(3000)
+
+                # STEP 6: Read and Update IP Address
+                print("Finding Primary IP input field...")
+                ip_field_coords = page.evaluate("""() => {
+                    const shadow = document.querySelector('flt-glass-pane').shadowRoot;
+                    if (!shadow) return null;
+                    const inputs = Array.from(shadow.querySelectorAll('input'));
+                    inputs.forEach((el, index) => {
+                        console.log(`DEBUG INPUTS - Input ${index} | Label: "${el.getAttribute('aria-label')}" | Value: "${el.value}"`);
+                    });
+                    const input = inputs.find(el => {
+                        const label = (el.getAttribute('aria-label') || '').toLowerCase();
+                        return label.includes('primary') && label.includes('ip');
+                    }) || inputs.find(el => {
+                        const label = (el.getAttribute('aria-label') || '').toLowerCase();
+                        return label.includes('primary');
+                    });
+                    if (input) {
+                        const rect = input.getBoundingClientRect();
+                        return {
+                            x: rect.left + rect.width / 2,
+                            y: rect.top + rect.height / 2,
+                            old_ip: input.value
+                        };
+                    }
+                    return null;
+                }""")
+                
+                if not ip_field_coords:
+                    raise Exception("Primary IP input field not found on API settings page")
+                
+                print(f"Primary IP input field coordinates: {ip_field_coords}")
+                page.mouse.click(ip_field_coords['x'], ip_field_coords['y'])
+                page.wait_for_timeout(1000)
+                
+                old_ip = ip_field_coords.get("old_ip", "")
+                print(f"Old Whitelisted IP: '{old_ip}'")
+                
+                if old_ip.strip() == current_ip:
+                    print("✅ IP is already whitelisted and matches current public IP. No update needed!")
                     browser.close()
-                except:
-                    pass
+                    return True
 
-        # If we got a valid old_ip, no need to retry
-        if old_ip:
-            break
+                print(f"Updating IP to: {current_ip}")
+                page.keyboard.press("Control+A")
+                page.wait_for_timeout(500)
+                page.keyboard.press("Backspace")
+                page.keyboard.type(current_ip)
+                page.wait_for_timeout(1000)
 
-        # Retry logic
-        if attempt < max_retries:
-            print(f"⏳ Waiting 10 seconds before next retry...", flush=True)
+                # STEP 7: Click Update button
+                print("Clicking Update button...")
+                update_coords = page.evaluate(r"""() => {
+                    const shadow = document.querySelector('flt-glass-pane').shadowRoot;
+                    const btn = Array.from(shadow.querySelectorAll('flt-semantics[role="button"]'))
+                        .find(el => {
+                            const label = (el.getAttribute('aria-label') || '').toLowerCase();
+                            return label.includes('update') && label.length < 20;
+                        });
+                    if (btn) {
+                        const rect = btn.getBoundingClientRect();
+                        return {
+                            x: rect.left + rect.width / 2,
+                            y: rect.top + rect.height / 2
+                        };
+                    }
+                    return null;
+                }""")
+                
+                if not update_coords:
+                    raise Exception("Update button not found on API settings page")
+                
+                print(f"Update button coordinates: {update_coords}")
+                page.mouse.click(update_coords['x'], update_coords['y'])
+                page.wait_for_timeout(3000)
+
+                # STEP 8: Click Yes on Confirmation Dialog
+                print("Clicking YES on confirmation dialog...")
+                confirm_coords = page.evaluate(r"""() => {
+                    const shadow = document.querySelector('flt-glass-pane').shadowRoot;
+                    const btn = Array.from(shadow.querySelectorAll('flt-semantics[role="button"]'))
+                        .find(el => {
+                            const label = (el.getAttribute('aria-label') || '').toLowerCase();
+                            return (label.includes('yes') || label.includes('continue') || label.includes('confirm') || label.includes('ok')) && label.length < 30;
+                        });
+                    if (btn) {
+                        const rect = btn.getBoundingClientRect();
+                        return {
+                            x: rect.left + rect.width / 2,
+                            y: rect.top + rect.height / 2
+                        };
+                    }
+                    return null;
+                }""")
+
+                if not confirm_coords:
+                    raise Exception("YES button not found on confirmation dialog")
+
+                print(f"YES button coordinates: {confirm_coords}")
+                page.mouse.click(confirm_coords['x'], confirm_coords['y'])
+                page.wait_for_timeout(5000)
+                print("✅ IP Whitelist updated successfully!")
+                browser.close()
+                return True
+                
+        except Exception as e:
+            error_str = str(e)
+            print(f"❌ Attempt {attempt} failed: {error_str}")
+            sys.stdout.flush()
+            
+            # Immediately exit if it is a block or credentials/login error
+            if any(msg in error_str for msg in ["Blocked", "Wrong Password", "Invalid", "failed: Login"]):
+                print("Critical login/auth error detected. Stopping immediately to prevent account lock.")
+                sys.stdout.flush()
+                raise e
+                
+            if attempt == max_retries:
+                raise Exception("Max retries exceeded. IP Whitelisting failed.")
+            import time
+            print("Holding browser open for 10 seconds for user inspection...")
+            sys.stdout.flush()
             time.sleep(10)
-        
-        attempt += 1
-
-    # Final Summary
-    if not old_ip:
-        print("\n❌ Failed to read Old IP even after maximum retries!", flush=True)
-        old_ip = "Failed after retries"
-    else:
-        print("\n=== FINAL SUMMARY ===", flush=True)
-        print(f"Old IP (before update) : {old_ip}", flush=True)
-        print(f"New IP (updated)       : {current_ip}", flush=True)
-
-    return old_ip
 
 
-ip_updater(max_retries=10)
+ip_updater(max_retries=5)
 
 
 print ("Now Generating Authentication Code.!")
