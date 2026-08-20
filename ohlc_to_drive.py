@@ -53,7 +53,7 @@ def ip_updater(max_retries=1):
         try:
             with sync_playwright() as p:
                 # Use headless=False as requested by user
-                browser = p.chromium.launch(headless=False)
+                browser = p.chromium.launch(headless=True)
                 # Important: Create context and grant clipboard permissions
                 context = browser.new_context(
                     permissions=["clipboard-read", "clipboard-write"]
