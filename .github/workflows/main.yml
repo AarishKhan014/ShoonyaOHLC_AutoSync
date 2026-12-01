@@ -2,9 +2,9 @@ name: Automate Shoonya Data Download
 
 on:
   schedule:
-    # Monday to Friday at 4:15 PM IST
-    # 4:15 PM IST = 10:45 UTC
-    - cron: '45 10 * * 1-5'
+    # Monday to Friday at 3:40 PM IST
+    # 3:40 PM IST = 10:10 UTC
+    - cron: '10 10 * * 1-5'
   
   workflow_dispatch: # Allows manual trigger for testing
 
